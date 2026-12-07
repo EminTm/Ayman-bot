@@ -9,8 +9,6 @@ const DEFAULT_SETTINGS = {
   cleanService: true,
   welcomeEnabled: true,
   autoDeleteBotMsgs: true,
-  aiModeration: true,
-  aiChat: true,
   nightLockEnabled: false,
   nightStart: "00:00",
   nightEnd: "08:00",
@@ -23,15 +21,8 @@ const DEFAULT_SETTINGS = {
   warns: {}
 };
 
-const SAFE_SHORT_WORDS = new Set([
-  "سلام", "علیکم", "درود", "خوبی", "چطوری", "مرسی", "ممنون", "سپاس",
-  "صبح بخیر", "شب بخیر", "خسته نباشید", "بله", "آره", "نه", "خیر",
-  "اوکی", "باشه", "حتما", "موافقم", "ok", "hi", "hello", "thanks"
-]);
-
 const adminCache = new Map();
 const floodCache = new Map();
-let cachedBotInfo = null;
 
 export default {
   async fetch(request, env, ctx) {
@@ -42,8 +33,7 @@ export default {
         ok: true,
         bot: "Persian Group Manager Bot v2.1",
         kvConnected: Boolean(env.BOT_KV),
-        tokenSet: Boolean(env.BOT_TOKEN),
-        aiReady: Boolean(env.GROQ_API_KEY || env.GEMINI_API_KEY)
+        tokenSet: Boolean(env.BOT_TOKEN)
       });
     }
 
@@ -120,10 +110,10 @@ async function handleMessage(env, ctx, msg) {
       await sendText(
         env.BOT_TOKEN,
         chat.id,
-        "سلام! من ربات هوشمند ۲۴ ساعته مدیریت گروه هستم.\n\n" +
-          "۱. من را به گروه اضافه و **ادمین (Admin)** کن.\n" +
-          "۲. توی گروه بنویس **پنل** تا قفل شبانه، هوش مصنوعی و پاکسازی را تنظیم کنی.\n" +
-          "۳. اعضا می‌توانند با نوشتن **بات ...** یا ریپلای روی پیام‌های من سوال بپرسند!"
+        "سلام! من ربات ۲۴ ساعته مدیریت گروه هستم.\n\n" +
+          "۱. من را به گروه اضافه و <b>ادمین (Admin)</b> کن.\n" +
+          "۲. توی گروه بنویس <b>پنل</b> تا قفل‌ها، قفل شبانه و پاکسازی را تنظیم کنی.\n" +
+          "۳. برای دیدن دستورات کامل، توی گروه بنویس <b>راهنما</b>."
       );
     }
     return;
@@ -198,47 +188,6 @@ async function handleMessage(env, ctx, msg) {
       await deleteMsg(env.BOT_TOKEN, chat.id, msg.message_id);
       return;
     }
-
-    if (settings.aiModeration && hasAiKey(env) && shouldCheckWithAi(rawText)) {
-      const mod = await checkToxicityAi(env, rawText);
-      if (mod?.result?.toxic) {
-        await deleteMsg(env.BOT_TOKEN, chat.id, msg.message_id);
-        const who = msg.from ? mentionUser(msg.from) : "کاربر";
-        await sendTempText(
-          env,
-          ctx,
-          chat.id,
-          `🛡 پیام ${who} به دلیل الفاظ نامناسب یا توهین توسط هوش مصنوعی حذف شد.`,
-          settings
-        );
-        return;
-      }
-    }
-  }
-
-  if (settings.aiChat && rawText) {
-    const botInfo = await getBotInfo(env);
-    const question = extractAiQuestion(msg, rawText, botInfo);
-    if (question !== null) {
-      if (!hasAiKey(env)) {
-        await sendTempText(
-          env,
-          ctx,
-          chat.id,
-          "⚠️ کلید هوش مصنوعی (GROQ_API_KEY) در تنظیمات کلودفلر وارد نشده است.",
-          settings,
-          msg.message_id
-        );
-        return;
-      }
-      const replyContext = msg.reply_to_message?.text || msg.reply_to_message?.caption || "";
-      const aiRes = await askAiAnswer(env, question, replyContext);
-      if (aiRes.text) {
-        await sendText(env.BOT_TOKEN, chat.id, escapeHtml(aiRes.text), msg.message_id);
-      } else if (aiRes.error) {
-        await sendTempText(env, ctx, chat.id, `⚠️ خطای هوش مصنوعی: ${escapeHtml(aiRes.error)}`, settings, msg.message_id);
-      }
-    }
   }
 }
 
@@ -254,37 +203,6 @@ async function handleAdminCommand(env, ctx, msg, text, settings) {
 
   if (text === "راهنما" || cmd === "/help") {
     await sendText(env.BOT_TOKEN, chatId, buildHelpText(), msg.message_id);
-    return true;
-  }
-
-  if (text === "تست هوش") {
-    if (!hasAiKey(env)) {
-      await sendText(env.BOT_TOKEN, chatId, "❌ هیچ کلیدی (GROQ_API_KEY یا GEMINI_API_KEY) در تنظیمات کلودفلر ثبت نشده است.", msg.message_id);
-      return true;
-    }
-    const res = await callBestAi(env, "Reply with OK only.", "Say OK", 30, false);
-    if (res.text) {
-      await sendText(env.BOT_TOKEN, chatId, `✅ هوش مصنوعی فعال و آماده است (${escapeHtml(res.text)})`, msg.message_id);
-    } else {
-      await sendText(env.BOT_TOKEN, chatId, `❌ خطا در اتصال به هوش مصنوعی:\n${escapeHtml(res.error || "نامشخص")}`, msg.message_id);
-    }
-    return true;
-  }
-
-  if (text.startsWith("تست فحش ")) {
-    const sample = text.replace("تست فحش ", "").trim();
-    if (!hasAiKey(env)) {
-      await sendText(env.BOT_TOKEN, chatId, "❌ کلید هوش مصنوعی تنظیم نشده است.", msg.message_id);
-      return true;
-    }
-    const mod = await checkToxicityAi(env, sample);
-    if (mod.error) {
-      await sendText(env.BOT_TOKEN, chatId, `❌ خطای AI: ${escapeHtml(mod.error)}`, msg.message_id);
-    } else if (mod.result?.toxic) {
-      await sendText(env.BOT_TOKEN, chatId, "🚫 تشخیص AI: <b>فحش / ناسزا است</b> (برای اعضای عادی حذف می‌شود).", msg.message_id);
-    } else {
-      await sendText(env.BOT_TOKEN, chatId, "✅ تشخیص AI: متن عادی است (حذف نمی‌شود).", msg.message_id);
-    }
     return true;
   }
 
@@ -573,136 +491,6 @@ function isTimeInRange(now, start, end) {
   return now >= start || now < end;
 }
 
-function hasAiKey(env) {
-  return Boolean(env.GROQ_API_KEY || env.GEMINI_API_KEY);
-}
-
-function shouldCheckWithAi(text) {
-  if (!text || text.length < 2) return false;
-  const normalized = text.trim().toLowerCase().replace(/[.!؟،]+$/g, "");
-  if (SAFE_SHORT_WORDS.has(normalized)) return false;
-  return /[\p{L}\p{N}]/u.test(normalized);
-}
-
-async function checkToxicityAi(env, text) {
-  const sys =
-    "You are a strict Persian and Finglish chat moderator. Return toxic:true if the message contains ANY Persian/Finglish profanity, swear words, sexual/family insults, slurs, or severe disrespect (e.g., بیشعور, احمق, عوضی, کثافت, آشغال, خفه شو, گوه, کیر, کس, کون, جنده, پدرسگ, حرومزاده, or spaced/dotted variants like ب ی ش ع و ر, k*s, kos, kir, bi shoor). Only return toxic:false for normal polite/neutral messages. Respond ONLY with JSON: {\"toxic\":true} or {\"toxic\":false}.";
-  const res = await callBestAi(env, sys, text.slice(0, 600), 150, true);
-  if (!res.text) return { result: null, error: res.error };
-  try {
-    const first = res.text.indexOf("{");
-    const last = res.text.lastIndexOf("}");
-    if (first >= 0 && last > first) {
-      return { result: JSON.parse(res.text.slice(first, last + 1)), error: null };
-    }
-  } catch {}
-  return { result: null, error: "پاسخ JSON نامعتبر از مدل" };
-}
-
-function extractAiQuestion(msg, rawText, botInfo) {
-  const triggerRegex = /^(?:هوش|بات|ربات|سوال|\/ai)\s+([\s\S]+)/i;
-  const match = rawText.match(triggerRegex);
-  if (match) return match[1].trim();
-
-  if (botInfo?.username) {
-    const mentionRegex = new RegExp(`@${botInfo.username}\\b`, "ig");
-    if (mentionRegex.test(rawText)) {
-      const cleaned = rawText.replace(mentionRegex, "").trim();
-      return cleaned || "سلام! چطور می‌تونم کمکت کنم؟";
-    }
-  }
-
-  if (botInfo?.id && msg.reply_to_message?.from?.id === botInfo.id) {
-    return rawText;
-  }
-
-  return null;
-}
-
-async function askAiAnswer(env, question, contextText) {
-  const sys =
-    "تو یک دستیار باهوش، مودب و صمیمی در یک گروه تلگرامی فارسی هستی. کوتاه، دقیق و روان به زبان فارسی پاسخ بده (حداکثر ۸ خط).";
-  const userContent = contextText
-    ? `پیام قبلی برای زمینه:\n${contextText.slice(0, 800)}\n\nسوال کاربر:\n${question.slice(0, 1000)}`
-    : question.slice(0, 1200);
-
-  return callBestAi(env, sys, userContent, 600, false);
-}
-
-async function callBestAi(env, systemPrompt, userPrompt, maxTokens, jsonMode) {
-  let lastError = null;
-
-  if (env.GROQ_API_KEY) {
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.GROQ_API_KEY.trim()}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: "qwen/qwen3.8-27b",
-        reasoning_effort: "none",
-        temperature: jsonMode ? 0 : 0.4,
-        max_tokens: maxTokens,
-        ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt }
-        ]
-      })
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const text = data?.choices?.[0]?.message?.content?.trim();
-      if (text) return { text, error: null };
-      lastError = "پاسخ Groq خالی بود";
-    } else {
-      const errBody = await res.text();
-      lastError = `Groq (${res.status}): ${errBody.slice(0, 120)}`;
-    }
-  }
-
-  if (env.GEMINI_API_KEY) {
-    const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "x-goog-api-key": env.GEMINI_API_KEY.trim(),
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          maxOutputTokens: maxTokens,
-          ...(jsonMode ? { responseMimeType: "application/json" } : {})
-        }
-      })
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const text = parts.filter((p) => !p.thought && p.text).map((p) => p.text).join("\n").trim();
-      if (text) return { text, error: null };
-      lastError = "پاسخ Gemini خالی بود";
-    } else {
-      const errBody = await res.text();
-      lastError = `Gemini (${res.status}): ${errBody.slice(0, 120)}`;
-    }
-  }
-
-  return { text: null, error: lastError };
-}
-
-async function getBotInfo(env) {
-  if (cachedBotInfo) return cachedBotInfo;
-  const res = await tg(env.BOT_TOKEN, "getMe", {});
-  if (res?.ok && res.result) {
-    cachedBotInfo = res.result;
-  }
-  return cachedBotInfo;
-}
-
 async function issueWarn(env, ctx, chatId, targetUser, settings, replyToId) {
   const uid = String(targetUser.id);
   const current = (settings.warns[uid] || 0) + 1;
@@ -734,10 +522,9 @@ async function issueWarn(env, ctx, chatId, targetUser, settings, replyToId) {
 }
 
 async function sendPanel(env, chatId, settings) {
-  const aiNote = hasAiKey(env) ? "" : "\n⚠️ کلید هوش مصنوعی (GROQ_API_KEY) هنوز در کلودفلر ثبت نشده است.";
   await tg(env.BOT_TOKEN, "sendMessage", {
     chat_id: chatId,
-    text: `⚙️ <b>پنل مدیریت هوشمند گروه</b>\nبرای تغییر هر مورد روی دکمه‌اش بزنید:${aiNote}`,
+    text: "⚙️ <b>پنل مدیریت گروه</b>\nبرای تغییر هر مورد روی دکمه‌اش بزنید:",
     parse_mode: "HTML",
     reply_markup: buildPanelMarkup(settings)
   });
@@ -770,10 +557,6 @@ function buildPanelMarkup(s) {
         { text: `${sw(s.autoDeleteBotMsgs)} پاکسازی خودکار ربات`, callback_data: "toggle:autoDeleteBotMsgs" }
       ],
       [
-        { text: `${sw(s.aiModeration)} ضد فحش هوشمند AI`, callback_data: "toggle:aiModeration" },
-        { text: `${sw(s.aiChat)} پاسخ‌گویی AI`, callback_data: "toggle:aiChat" }
-      ],
-      [
         { text: `${sw(s.nightLockEnabled)} قفل شب (${s.nightStart}-${s.nightEnd})`, callback_data: "toggle:nightLockEnabled" }
       ],
       [
@@ -787,8 +570,7 @@ function buildPanelMarkup(s) {
 function buildHelpText() {
   return (
     "📖 <b>راهنمای دستورات ادمین:</b>\n\n" +
-    "• <b>پنل</b> — منوی شیشه‌ای قفل‌ها، AI و قفل شبانه\n" +
-    "• <b>تست هوش</b> / <b>تست فحش [متن]</b> — تست عملکرد AI\n" +
+    "• <b>پنل</b> — منوی شیشه‌ای قفل‌ها و قفل شبانه\n" +
     "• <b>تنظیم شب 23:30 تا 08:00</b> — ساعت قفل شبانه (به وقت ایران)\n" +
     "• <b>پاکسازی 20</b> — حذف تا ۵۰ پیام اخیر گروه\n" +
     "• <b>اخطار</b> / <b>حذف اخطار</b> (ریپلای)\n" +
@@ -796,9 +578,7 @@ function buildHelpText() {
     "• <b>بن</b> / <b>اخراج</b> / <b>آنبن</b> (ریپلای)\n" +
     "• <b>حذف</b> / <b>پین</b> / <b>انپین</b> (ریپلای)\n" +
     "• <b>افزودن کلمه ...</b> / <b>حذف کلمه ...</b> / <b>لیست کلمات</b>\n" +
-    "• <b>تنظیم قوانین ...</b> / <b>تنظیم خوشامد ...</b>\n\n" +
-    "🤖 <b>صحبت با هوش مصنوعی (برای همه اعضا):</b>\n" +
-    "بنویسید: <b>بات [سوال شما]</b> یا روی پیام ربات ریپلای کنید!"
+    "• <b>تنظیم قوانین ...</b> / <b>تنظیم خوشامد ...</b>"
   );
 }
 
