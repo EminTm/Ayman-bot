@@ -206,6 +206,50 @@ async function handleAdminCommand(env, ctx, msg, text, settings) {
     return true;
   }
 
+  if (text === "قفل چت" || text === "قفل گروه" || cmd === "/lock") {
+    const res = await setGroupChatPermissions(env.BOT_TOKEN, chatId, false);
+    if (res?.ok) {
+      await sendText(
+        env.BOT_TOKEN,
+        chatId,
+        "🔒 ارسال پیام در گروه قفل شد. (فقط ادمین‌ها می‌توانند پیام بفرستند)",
+        msg.message_id
+      );
+    } else {
+      await sendTempText(
+        env,
+        ctx,
+        chatId,
+        "❌ ربات دسترسی لازم برای تغییر مجوزهای گروه را ندارد.",
+        settings,
+        msg.message_id
+      );
+    }
+    return true;
+  }
+
+  if (text === "باز کردن چت" || text === "باز کردن گروه" || cmd === "/unlock") {
+    const res = await setGroupChatPermissions(env.BOT_TOKEN, chatId, true);
+    if (res?.ok) {
+      await sendText(
+        env.BOT_TOKEN,
+        chatId,
+        "🔓 قفل ارسال پیام برداشته شد. همه اعضا می‌توانند پیام بفرستند.",
+        msg.message_id
+      );
+    } else {
+      await sendTempText(
+        env,
+        ctx,
+        chatId,
+        "❌ ربات دسترسی لازم برای تغییر مجوزهای گروه را ندارد.",
+        settings,
+        msg.message_id
+      );
+    }
+    return true;
+  }
+
   if (text === "حذف" || cmd === "/del") {
     if (reply) await deleteMsg(env.BOT_TOKEN, chatId, reply.message_id);
     await deleteMsg(env.BOT_TOKEN, chatId, msg.message_id);
@@ -453,7 +497,7 @@ async function runNightLockSweep(env) {
 }
 
 async function setGroupChatPermissions(token, chatId, open) {
-  await tg(token, "setChatPermissions", {
+  return tg(token, "setChatPermissions", {
     chat_id: chatId,
     permissions: {
       can_send_messages: open,
@@ -571,6 +615,7 @@ function buildHelpText() {
   return (
     "📖 <b>راهنمای دستورات ادمین:</b>\n\n" +
     "• <b>پنل</b> — منوی شیشه‌ای قفل‌ها و قفل شبانه\n" +
+    "• <b>قفل چت</b> / <b>باز کردن چت</b> — بستن و باز کردن ارسال پیام در گروه\n" +
     "• <b>تنظیم شب 23:30 تا 08:00</b> — ساعت قفل شبانه (به وقت ایران)\n" +
     "• <b>پاکسازی 20</b> — حذف تا ۵۰ پیام اخیر گروه\n" +
     "• <b>اخطار</b> / <b>حذف اخطار</b> (ریپلای)\n" +
